@@ -900,36 +900,58 @@ class Api extends CI_Controller
     | GET /api/get_category_list
     | Headers: Authorization: Bearer <token>
     |-----------------------------------------------------------------------*/
+    private function apply_category_filters($db, int $adminId, string $search = '', string $statusFilter = 'active'): void
+    {
+        $db->where('category.admin_id', $adminId);
+
+        $status = strtolower(trim($statusFilter));
+        if ($status === 'inactive' || $status === 'disabled') {
+            $db->where('category.isActive', 0);
+        } elseif ($status !== 'all') {
+            $db->where('category.isActive', 1);
+        }
+
+        if ($search !== '') {
+            $db->like('category.name', $search);
+        }
+    }
+
     public function get_category_list(): void
     {
         $this->require_method('GET');
         $adminId = $this->require_token_user_id();
 
         $page = (int) $this->input_value('page', '0');
-        $limit = max(1, min(100, (int) $this->input_value('limit', '8')));
+        $limit = max(1, min(100, (int) $this->input_value('limit', '10')));
         $search = trim((string) $this->input_value('search'));
+        $statusFilter = trim((string) $this->input_value('status', $this->input_value('status_filter', 'active')));
 
         if ($page > 0) {
-            $this->db->from('category')
-                ->where('category.admin_id', $adminId)
-                ->where('category.isActive', 1);
-
-            if (!empty($search)) {
-                $this->db->like('category.name', $search);
-            }
-
-            $countDb = clone $this->db;
-            $totalRows = (int) $countDb->count_all_results('', false);
+            $this->db->reset_query();
+            $this->db->from('category');
+            $this->apply_category_filters($this->db, $adminId, $search, $statusFilter);
+            $totalRows = (int) $this->db->count_all_results();
 
             $offset = ($page - 1) * $limit;
-            $categories = $this->db
+            $this->db->reset_query();
+            $this->db
                 ->select('category.*, COUNT(product.id) AS productCount')
-                ->join('product', 'product.category_id = category.id AND product.isActive = 1', 'left')
+                ->from('category')
+                ->join('product', 'product.category_id = category.id', 'left');
+            $this->apply_category_filters($this->db, $adminId, $search, $statusFilter);
+            $categories = $this->db
                 ->group_by('category.id')
                 ->order_by('category.id', 'DESC')
                 ->limit($limit, $offset)
                 ->get()
                 ->result_array();
+
+            foreach ($categories as &$cat) {
+                $cat['id'] = (int) $cat['id'];
+                $cat['productCount'] = (int) ($cat['productCount'] ?? 0);
+                $cat['status'] = ((int) ($cat['isActive'] ?? 1)) === 0 ? 'inactive' : 'active';
+            }
+            unset($cat);
 
             $totalProductsCount = (int) $this->db
                 ->where('admin_id', $adminId)
@@ -945,16 +967,25 @@ class Api extends CI_Controller
                 'total_products_count' => $totalProductsCount,
             ]);
         } else {
-            $categories = $this->db
+            $this->db->reset_query();
+            $this->db
                 ->select('category.*, COUNT(product.id) AS productCount')
                 ->from('category')
-                ->join('product', 'product.category_id = category.id AND product.isActive = 1', 'left')
-                ->where('category.admin_id', $adminId)
-                ->where('category.isActive', 1)
+                ->join('product', 'product.category_id = category.id', 'left');
+            $this->apply_category_filters($this->db, $adminId, $search, $statusFilter);
+
+            $categories = $this->db
                 ->group_by('category.id')
                 ->order_by('category.id', 'DESC')
                 ->get()
                 ->result_array();
+
+            foreach ($categories as &$cat) {
+                $cat['id'] = (int) $cat['id'];
+                $cat['productCount'] = (int) ($cat['productCount'] ?? 0);
+                $cat['status'] = ((int) ($cat['isActive'] ?? 1)) === 0 ? 'inactive' : 'active';
+            }
+            unset($cat);
 
             $this->send_response(true, 'Categories fetched successfully.', $categories);
         }
@@ -1043,6 +1074,69 @@ class Api extends CI_Controller
     | GET /api/get_product_list
     | Headers: Authorization: Bearer <token>
     |-----------------------------------------------------------------------*/
+    private function apply_product_filters(
+        $db,
+        int $adminId,
+        string $search = '',
+        int $categoryId = 0,
+        string $stockFilter = '',
+        string $statusFilter = ''
+    ): void {
+        $db->where('product.admin_id', $adminId);
+
+        $status = strtolower(trim($statusFilter));
+        if ($status === 'active') {
+            $db->where('product.isActive', 1)
+                ->group_start()
+                ->where('category.isActive', 1)
+                ->or_where('category.id IS NULL', null, false)
+                ->group_end();
+        } elseif ($status === 'disabled' || $status === 'inactive') {
+            $db->group_start()
+                ->where('product.isActive', 0)
+                ->or_where('category.isActive', 0)
+                ->group_end();
+        }
+
+        if ($search !== '') {
+            $db->group_start()
+                ->like('product.name', $search)
+                ->or_like('product.barcode', $search)
+                ->or_like('category.name', $search);
+            if (preg_match('/^BB0*(\d+)$/i', $search, $bbMatch)) {
+                $db->or_where('product.id', (int) $bbMatch[1]);
+            }
+            $db->group_end();
+        }
+
+        if ($categoryId > 0) {
+            $db->where('product.category_id', $categoryId);
+        }
+
+        $sf = strtolower(trim($stockFilter));
+        if ($sf === 'in' || $sf === 'in_stock') {
+            $db->where('product.quantity >', 5);
+        } elseif ($sf === 'low' || $sf === 'low_stock') {
+            $db->where('product.quantity >', 0)->where('product.quantity <=', 5);
+        } elseif ($sf === 'out' || $sf === 'out_of_stock') {
+            $db->where('product.quantity <=', 0);
+        } elseif ($sf === 'low_or_out') {
+            $db->where('product.quantity <=', 5);
+        }
+    }
+
+    private function format_product_row(array $product): array
+    {
+        $product['image'] = $this->resolve_product_image($product['image'] ?? '');
+        $catActive = !array_key_exists('category_is_active', $product) || $product['category_is_active'] === null
+            ? 1
+            : (int) $product['category_is_active'];
+        $prodActive = (int) ($product['isActive'] ?? 1);
+        $product['category_is_active'] = $catActive;
+        $product['status'] = ($prodActive === 1 && $catActive === 1) ? 'active' : 'inactive';
+        return $product;
+    }
+
     public function get_product_list(): void
     {
         $this->require_method('GET');
@@ -1056,53 +1150,37 @@ class Api extends CI_Controller
         $statusFilter = trim((string) $this->input_value('status_filter', $this->input_value('status')));
 
         if ($page > 0) {
+            $this->db->reset_query();
             $this->db->from('product')
-                ->join('category', 'category.id = product.category_id', 'left')
-                ->where('product.admin_id', $adminId);
-
-            if ($statusFilter === 'active') {
-                $this->db->where('product.isActive', 1);
-            } elseif ($statusFilter === 'disabled' || $statusFilter === 'inactive') {
-                $this->db->where('product.isActive', 0);
-            }
-
-            if (!empty($search)) {
-                $this->db->group_start()
-                    ->like('product.name', $search)
-                    ->or_like('category.name', $search)
-                    ->group_end();
-            }
-
-            if ($categoryId > 0) {
-                $this->db->where('product.category_id', $categoryId);
-            }
-
-            if ($stockFilter === 'low' || $stockFilter === 'low_stock') {
-                $this->db->where('product.quantity >', 0)->where('product.quantity <=', 5);
-            } elseif ($stockFilter === 'out' || $stockFilter === 'out_of_stock') {
-                $this->db->where('product.quantity <=', 0);
-            }
-
-            $countDb = clone $this->db;
-            $totalRows = (int) $countDb->count_all_results('', false);
+                ->join('category', 'category.id = product.category_id', 'left');
+            $this->apply_product_filters($this->db, $adminId, $search, $categoryId, $stockFilter, $statusFilter);
+            $totalRows = (int) $this->db->count_all_results();
 
             $offset = ($page - 1) * $limit;
+            $this->db->reset_query();
+            $this->db
+                ->select('product.*, category.name AS category_name, category.isActive AS category_is_active')
+                ->from('product')
+                ->join('category', 'category.id = product.category_id', 'left');
+            $this->apply_product_filters($this->db, $adminId, $search, $categoryId, $stockFilter, $statusFilter);
             $products = $this->db
-                ->select('product.*, category.name AS category_name')
                 ->order_by('product.id', 'DESC')
                 ->limit($limit, $offset)
                 ->get()
                 ->result_array();
 
             foreach ($products as &$product) {
-                $product['image'] = $this->resolve_product_image($product['image'] ?? '');
+                $product = $this->format_product_row($product);
             }
+            unset($product);
 
             // Stats for summary cards
             $allProducts = $this->db
-                ->select('quantity, price, purchase_price, isActive')
-                ->where('admin_id', $adminId)
-                ->get('product')
+                ->select('product.quantity, product.price, product.purchase_price, product.isActive, category.isActive AS category_is_active')
+                ->from('product')
+                ->join('category', 'category.id = product.category_id', 'left')
+                ->where('product.admin_id', $adminId)
+                ->get()
                 ->result_array();
 
             $totalCatalog = count($allProducts);
@@ -1115,7 +1193,8 @@ class Api extends CI_Controller
                 $cost = (float) ($p['purchase_price'] > 0 ? $p['purchase_price'] : $p['price']);
                 $totalValuation += ($q * $cost);
                 if ($q <= 5) $lowStockCount++;
-                if ((int)$p['isActive'] === 1) $activeCount++;
+                $catAct = $p['category_is_active'] === null ? 1 : (int) $p['category_is_active'];
+                if ((int) $p['isActive'] === 1 && $catAct === 1) $activeCount++;
                 else $disabledCount++;
             }
 
@@ -1132,41 +1211,20 @@ class Api extends CI_Controller
                 'disabled_count'  => $disabledCount,
             ]);
         } else {
+            $this->db->reset_query();
             $pQuery = $this->db
-                ->select('product.*, category.name AS category_name')
+                ->select('product.*, category.name AS category_name, category.isActive AS category_is_active')
                 ->from('product')
-                ->join('category', 'category.id = product.category_id', 'left')
-                ->where('product.admin_id', $adminId);
-
-            if ($statusFilter === 'active') {
-                $pQuery->where('product.isActive', 1);
-            } elseif ($statusFilter === 'disabled' || $statusFilter === 'inactive') {
-                $pQuery->where('product.isActive', 0);
-            }
-
-            if (!empty($search)) {
-                $pQuery->group_start()
-                    ->like('product.name', $search)
-                    ->or_like('category.name', $search)
-                    ->group_end();
-            }
-
-            if ($categoryId > 0) {
-                $pQuery->where('product.category_id', $categoryId);
-            }
-
-            if ($stockFilter === 'low' || $stockFilter === 'low_stock') {
-                $pQuery->where('product.quantity >', 0)->where('product.quantity <=', 5);
-            } elseif ($stockFilter === 'out' || $stockFilter === 'out_of_stock') {
-                $pQuery->where('product.quantity <=', 0);
-            }
+                ->join('category', 'category.id = product.category_id', 'left');
+            $this->apply_product_filters($pQuery, $adminId, $search, $categoryId, $stockFilter, $statusFilter);
 
             $products = $pQuery->order_by('product.id', 'DESC')->get()->result_array();
 
-            // Resolve absolute image URLs
+            // Resolve absolute image URLs & effective status
             foreach ($products as &$product) {
-                $product['image'] = $this->resolve_product_image($product['image'] ?? '');
+                $product = $this->format_product_row($product);
             }
+            unset($product);
 
             $this->send_response(true, 'Products fetched successfully.', $products);
         }
@@ -1190,12 +1248,11 @@ class Api extends CI_Controller
         }
 
         $product = $this->db
-            ->select('product.*, category.name AS category_name')
+            ->select('product.*, category.name AS category_name, category.isActive AS category_is_active')
             ->from('product')
             ->join('category', 'category.id = product.category_id', 'left')
             ->where('product.id', $productId)
             ->where('product.admin_id', $adminId)
-            ->where('product.isActive', 1)
             ->get()
             ->row_array();
 
@@ -1203,7 +1260,7 @@ class Api extends CI_Controller
             $this->send_response(false, 'Product not found.', null, 404);
         }
 
-        $product['image'] = $this->resolve_product_image($product['image'] ?? '');
+        $product = $this->format_product_row($product);
 
         $this->send_response(true, 'Product details fetched successfully.', $product);
     }
@@ -1297,7 +1354,6 @@ class Api extends CI_Controller
         }
 
         $this->db->where('id', $id)->where('admin_id', $adminId)->update('category', ['isActive' => 0]);
-        $this->db->where('category_id', $id)->where('admin_id', $adminId)->update('product', ['isActive' => 0]);
 
         $this->send_response(true, 'Category deleted successfully.', ['id' => $id]);
     }
@@ -1346,7 +1402,7 @@ class Api extends CI_Controller
             $config = [
                 'upload_path'   => $uploadPath,
                 'allowed_types' => 'jpg|jpeg|png|webp',
-                'max_size'      => 2048,
+                'max_size'      => 5120,
                 'encrypt_name'  => true
             ];
 
@@ -1356,6 +1412,8 @@ class Api extends CI_Controller
             if ($this->upload->do_upload($productImageFile)) {
                 $uploadData = $this->upload->data();
                 $imagePath = $uploadData['file_name'];
+            } else {
+                $this->send_response(false, strip_tags($this->upload->display_errors('', '')), null, 400);
             }
         }
 
@@ -1378,14 +1436,14 @@ class Api extends CI_Controller
         $productId = $this->db->insert_id();
 
         $newProduct = $this->db
-            ->select('product.*, category.name AS category_name')
+            ->select('product.*, category.name AS category_name, category.isActive AS category_is_active')
             ->from('product')
             ->join('category', 'category.id = product.category_id', 'left')
             ->where('product.id', $productId)
             ->get()
             ->row_array();
 
-        $newProduct['image'] = $this->resolve_product_image($newProduct['image'] ?? '');
+        $newProduct = $this->format_product_row($newProduct);
 
         $this->send_response(true, 'Product added successfully.', $newProduct);
     }
@@ -1448,6 +1506,11 @@ class Api extends CI_Controller
             $productImageFile = 'image';
         }
 
+        $removeImage = trim((string) $this->input_value('remove_image'));
+        if ($removeImage === '1' || strtolower($removeImage) === 'true') {
+            $updateData['image'] = null;
+        }
+
         if ($productImageFile) {
             $uploadPath = FCPATH . 'uploads/product/';
             if (!is_dir($uploadPath)) {
@@ -1457,7 +1520,7 @@ class Api extends CI_Controller
             $config = [
                 'upload_path'   => $uploadPath,
                 'allowed_types' => 'jpg|jpeg|png|webp',
-                'max_size'      => 2048,
+                'max_size'      => 5120,
                 'encrypt_name'  => true
             ];
 
@@ -1467,6 +1530,8 @@ class Api extends CI_Controller
             if ($this->upload->do_upload($productImageFile)) {
                 $uploadData = $this->upload->data();
                 $updateData['image'] = $uploadData['file_name'];
+            } else {
+                $this->send_response(false, strip_tags($this->upload->display_errors('', '')), null, 400);
             }
         }
 
@@ -1475,14 +1540,14 @@ class Api extends CI_Controller
         }
 
         $updatedProduct = $this->db
-            ->select('product.*, category.name AS category_name')
+            ->select('product.*, category.name AS category_name, category.isActive AS category_is_active')
             ->from('product')
             ->join('category', 'category.id = product.category_id', 'left')
             ->where('product.id', $id)
             ->get()
             ->row_array();
 
-        $updatedProduct['image'] = $this->resolve_product_image($updatedProduct['image'] ?? '');
+        $updatedProduct = $this->format_product_row($updatedProduct);
 
         $this->send_response(true, 'Product updated successfully.', $updatedProduct);
     }
@@ -1642,11 +1707,58 @@ class Api extends CI_Controller
         }
     }
 
+    private function apply_party_filters(
+        $db,
+        int $adminId,
+        string $search = '',
+        string $type = '',
+        string $statusFilter = ''
+    ): void {
+        $db->where('customers.admin_id', $adminId)
+            ->where('customers.isActive', 1);
+
+        if ($search !== '') {
+            $db->group_start()
+                ->like('customers.name', $search)
+                ->or_like('customers.phone', $search)
+                ->or_like('customers.email', $search)
+                ->or_like('customers.company', $search)
+                ->or_like('customers.gstin', $search)
+                ->group_end();
+        }
+
+        if ($type !== '' && strtolower($type) !== 'all') {
+            $normType = strtolower($type);
+            if ($normType === 'customer') {
+                $db->group_start()
+                    ->where('LOWER(customers.type)', 'customer')
+                    ->or_where('customers.type', '')
+                    ->or_where('customers.type IS NULL', null, false)
+                    ->group_end();
+            } else {
+                $db->where('LOWER(customers.type)', $normType);
+            }
+        }
+
+        $status = strtolower(trim($statusFilter));
+        if ($status === 'pending' || $status === 'outstanding') {
+            $db->where('EXISTS (SELECT 1 FROM sales s_out WHERE s_out.customer_id = customers.id AND s_out.admin_id = ' . (int) $adminId . ' AND LOWER(COALESCE(NULLIF(s_out.status, ""), "paid")) != "paid")', null, false);
+        } elseif ($status === 'active') {
+            $db->group_start()
+                ->where('LOWER(customers.status)', 'active')
+                ->or_where('customers.status', '')
+                ->or_where('customers.status IS NULL', null, false)
+                ->group_end();
+        } elseif ($status === 'inactive') {
+            $db->where('LOWER(customers.status)', 'inactive');
+        }
+    }
+
     /*-----------------------------------------------------------------------
     | GET PARTIES LIST
     | GET /api/get_parties_list
     | Headers: Authorization: Bearer <token>
-    | Query params: search, type
+    | Query params: search, type, status, page, limit
     |-----------------------------------------------------------------------*/
     public function get_parties_list(): void
     {
@@ -1657,34 +1769,26 @@ class Api extends CI_Controller
         $limit = max(1, min(100, (int) $this->input_value('limit', '10')));
         $search = trim((string) $this->input_value('search'));
         $type = trim((string) $this->input_value('type'));
+        $statusFilter = trim((string) $this->input_value('status', $this->input_value('status_filter')));
 
         if ($page > 0) {
-            $this->db->from('customers')
-                ->where('customers.admin_id', $adminId)
-                ->where('customers.isActive', 1);
-
-            if (!empty($search)) {
-                $this->db->group_start()
-                    ->like('customers.name', $search)
-                    ->or_like('customers.phone', $search)
-                    ->or_like('customers.email', $search)
-                    ->or_like('customers.company', $search)
-                    ->group_end();
-            }
-
-            if (!empty($type) && $type !== 'all') {
-                $this->db->where('customers.type', $type);
-            }
-
-            $countDb = clone $this->db;
-            $totalRows = (int) $countDb->count_all_results('', false);
+            $this->db->reset_query();
+            $this->db->from('customers');
+            $this->apply_party_filters($this->db, $adminId, $search, $type, $statusFilter);
+            $totalRows = (int) $this->db->count_all_results();
 
             $offset = ($page - 1) * $limit;
-            $parties = $this->db
+            $this->db->reset_query();
+            $this->db
                 ->select('customers.*, 
                     COALESCE(SUM(sales.grand_total), 0) AS total_business,
-                    COALESCE(SUM(CASE WHEN sales.status != "paid" THEN sales.grand_total ELSE 0 END), 0) AS outstanding_amount')
-                ->join('sales', 'sales.customer_id = customers.id', 'left')
+                    COALESCE(SUM(CASE WHEN LOWER(COALESCE(NULLIF(sales.status, ""), "paid")) != "paid" THEN sales.grand_total ELSE 0 END), 0) AS outstanding_amount,
+                    COUNT(sales.id) AS invoice_count,
+                    MAX(sales.sale_date) AS last_invoice_date')
+                ->from('customers')
+                ->join('sales', 'sales.customer_id = customers.id AND sales.admin_id = ' . (int) $adminId, 'left');
+            $this->apply_party_filters($this->db, $adminId, $search, $type, $statusFilter);
+            $parties = $this->db
                 ->group_by('customers.id')
                 ->order_by('customers.id', 'DESC')
                 ->limit($limit, $offset)
@@ -1692,20 +1796,23 @@ class Api extends CI_Controller
                 ->result_array();
 
             foreach ($parties as &$p) {
-                $p['id'] = (int)$p['id'];
-                $p['total_business'] = (float)$p['total_business'];
-                $p['outstanding_amount'] = (float)$p['outstanding_amount'];
+                $p['id'] = (int) $p['id'];
+                $p['total_business'] = (float) $p['total_business'];
+                $p['outstanding_amount'] = (float) $p['outstanding_amount'];
+                $p['invoice_count'] = (int) ($p['invoice_count'] ?? 0);
             }
+            unset($p);
 
-            // Stats across all parties for this business
+            // Stats across matching parties / sales for this business
             $statsRow = $this->db
-                ->select('COALESCE(SUM(grand_total), 0) AS total_vol')
+                ->select('COALESCE(SUM(grand_total), 0) AS total_vol, COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, "paid")) != "paid" THEN grand_total ELSE 0 END), 0) AS total_outstanding', false)
                 ->from('sales')
                 ->where('admin_id', $adminId)
                 ->get()
                 ->row();
 
             $totalSalesVol = (float) ($statsRow->total_vol ?? 0);
+            $totalOutstanding = (float) ($statsRow->total_outstanding ?? 0);
 
             $this->send_response(true, 'Parties list fetched successfully.', [
                 'parties'            => $parties,
@@ -1713,29 +1820,18 @@ class Api extends CI_Controller
                 'total_pages'        => (int) ceil($totalRows / $limit),
                 'current_page'       => $page,
                 'limit'              => $limit,
-                'total_sales_volume' => $totalSalesVol
+                'total_sales_volume' => $totalSalesVol,
+                'total_outstanding'  => $totalOutstanding,
             ]);
         } else {
             $this->db->select('customers.*, 
                 COALESCE(SUM(sales.grand_total), 0) AS total_business,
-                COALESCE(SUM(CASE WHEN sales.status != "paid" THEN sales.grand_total ELSE 0 END), 0) AS outstanding_amount')
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(sales.status, "paid")) != "paid" THEN sales.grand_total ELSE 0 END), 0) AS outstanding_amount,
+                COUNT(sales.id) AS invoice_count,
+                MAX(sales.sale_date) AS last_invoice_date')
                 ->from('customers')
-                ->join('sales', 'sales.customer_id = customers.id', 'left')
-                ->where('customers.admin_id', $adminId)
-                ->where('customers.isActive', 1);
-
-            if (!empty($search)) {
-                $this->db->group_start()
-                    ->like('customers.name', $search)
-                    ->or_like('customers.phone', $search)
-                    ->or_like('customers.email', $search)
-                    ->or_like('customers.company', $search)
-                    ->group_end();
-            }
-
-            if (!empty($type) && $type !== 'all') {
-                $this->db->where('customers.type', $type);
-            }
+                ->join('sales', 'sales.customer_id = customers.id AND sales.admin_id = ' . (int) $adminId, 'left');
+            $this->apply_party_filters($this->db, $adminId, $search, $type, $statusFilter);
 
             $parties = $this->db->group_by('customers.id')
                 ->order_by('customers.id', 'DESC')
@@ -1743,10 +1839,12 @@ class Api extends CI_Controller
                 ->result_array();
 
             foreach ($parties as &$p) {
-                $p['id'] = (int)$p['id'];
-                $p['total_business'] = (float)$p['total_business'];
-                $p['outstanding_amount'] = (float)$p['outstanding_amount'];
+                $p['id'] = (int) $p['id'];
+                $p['total_business'] = (float) $p['total_business'];
+                $p['outstanding_amount'] = (float) $p['outstanding_amount'];
+                $p['invoice_count'] = (int) ($p['invoice_count'] ?? 0);
             }
+            unset($p);
 
             $this->send_response(true, 'Parties list fetched successfully.', $parties);
         }
@@ -1903,21 +2001,38 @@ class Api extends CI_Controller
         $this->send_response(true, 'Party deleted successfully.');
     }
 
+    private function normalize_filter_date(string $rawDate): string
+    {
+        $rawDate = trim($rawDate);
+        if ($rawDate === '') {
+            return '';
+        }
+        $ts = strtotime(str_replace('/', '-', $rawDate));
+        return $ts !== false ? date('Y-m-d', $ts) : '';
+    }
+
     /*-----------------------------------------------------------------------
     | GET SALES LIST
     | GET /api/get_sales_list
     | Headers: Authorization: Bearer <token>
-    | Query params: search, date_from, date_to, page
+    | Query params: search, from_date/date_from, to_date/date_to, status, customer_id, page, limit
     |-----------------------------------------------------------------------*/
     public function get_sales_list(): void
     {
         $this->require_method('GET');
         $adminId = $this->require_token_user_id();
 
+        $rawFrom = $this->input_value('from_date', $this->input_value('date_from'));
+        $rawTo   = $this->input_value('to_date', $this->input_value('date_to'));
+        $status  = strtolower(trim((string) $this->input_value('status', $this->input_value('status_filter'))));
+        $customerId = (int) $this->input_value('customer_id', '0');
+
         $filters = [
-            'search'    => trim((string) $this->input_value('search')),
-            'date_from' => trim((string) $this->input_value('date_from')),
-            'date_to'   => trim((string) $this->input_value('date_to'))
+            'search'      => trim((string) $this->input_value('search')),
+            'date_from'   => $this->normalize_filter_date($rawFrom),
+            'date_to'     => $this->normalize_filter_date($rawTo),
+            'status'      => $status,
+            'customer_id' => $customerId,
         ];
 
         $page = max(1, (int) $this->input_value('page', '1'));
@@ -1927,7 +2042,7 @@ class Api extends CI_Controller
         $totalRows = $this->Sales_model->get_sales_count($adminId, $filters);
         $sales = $this->Sales_model->get_sales($adminId, $filters, $limit, $offset);
 
-        // Fetch totals (grand total revenue and total profit) for search context
+        // Fetch totals (grand total revenue and total profit) for search & filter context
         $totalsQuery = $this->db
             ->select('COALESCE(SUM(sales.grand_total), 0) AS total_sales, COALESCE(SUM(si.profit), 0) AS total_profit', false)
             ->from('sales')
@@ -1948,6 +2063,12 @@ class Api extends CI_Controller
         }
         if (!empty($filters['date_to'])) {
             $totalsQuery->where('DATE(sales.sale_date) <=', $filters['date_to']);
+        }
+        if ($status !== '' && $status !== 'all') {
+            $totalsQuery->where('LOWER(COALESCE(NULLIF(sales.status, ""), "paid")) =', $status);
+        }
+        if ($customerId > 0) {
+            $totalsQuery->where('sales.customer_id', $customerId);
         }
         $totalsRow = $totalsQuery->get()->row_array();
         $totalRevenue = (float) ($totalsRow['total_sales'] ?? 0);
@@ -2790,7 +2911,7 @@ class Api extends CI_Controller
 
         // ── Total Profit — TODAY only ──────────────────────────────────────
         $todayProfitRow = $this->db
-            ->select('COALESCE(SUM(si.line_total - (p.purchase_price * si.quantity)), 0) AS profit', false)
+            ->select('COALESCE(SUM(si.line_total - (COALESCE(NULLIF(si.purchase_price, 0), p.purchase_price, 0) * si.quantity)), 0) AS profit', false)
             ->from('sale_items si')
             ->join('sales s', 's.id = si.sale_id')
             ->join('product p', 'p.id = si.product_id', 'left')
@@ -2810,7 +2931,7 @@ class Api extends CI_Controller
 
         // ── Filtered Total Profit (for the active period/custom range) ─────
         $profitQ = $this->db
-            ->select('COALESCE(SUM(si.line_total - (p.purchase_price * si.quantity)), 0) AS profit', false)
+            ->select('COALESCE(SUM(si.line_total - (COALESCE(NULLIF(si.purchase_price, 0), p.purchase_price, 0) * si.quantity)), 0) AS profit', false)
             ->from('sale_items si')
             ->join('sales s', 's.id = si.sale_id')
             ->join('product p', 'p.id = si.product_id', 'left')
@@ -2830,21 +2951,25 @@ class Api extends CI_Controller
 
         // ── Low Stock (always qty <= 5 — no date filter) ───────────────────
         $lowStockProducts = $this->db
-            ->where('admin_id', $adminId)
-            ->where('isActive', 1)
-            ->where('quantity <=', 5)
-            ->order_by('quantity', 'ASC')
-            ->order_by('id', 'DESC')
-            ->get('product')
+            ->select('product.*, category.name AS category_name, category.isActive AS category_is_active')
+            ->from('product')
+            ->join('category', 'category.id = product.category_id', 'left')
+            ->where('product.admin_id', $adminId)
+            ->where('product.isActive', 1)
+            ->where('product.quantity <=', 5)
+            ->order_by('product.quantity', 'ASC')
+            ->order_by('product.id', 'DESC')
+            ->get()
             ->result_array();
 
         foreach ($lowStockProducts as &$prod) {
-            $prod['image'] = $this->resolve_product_image($prod['image'] ?? '');
+            $prod = $this->format_product_row($prod);
         }
+        unset($prod);
 
         // ── Recent Sales (always latest 5) ────────────────────────────────
         $recentSales = $this->db
-            ->select('sales.invoice_number, sales.grand_total, sales.sale_date, customers.name AS customer_name')
+            ->select('sales.id, sales.invoice_number, sales.grand_total, sales.sale_date, sales.status, customers.name AS customer_name, customers.phone AS customer_phone')
             ->from('sales')
             ->join('customers', 'customers.id = sales.customer_id', 'left')
             ->where('sales.admin_id', $adminId)
@@ -2899,7 +3024,7 @@ class Api extends CI_Controller
         $profitRows = $pQ
             ->join('product p', 'p.id = si.product_id', 'left')
             ->select('DATE(s.sale_date) AS date, 
-                SUM(si.line_total - (p.purchase_price * si.quantity)) AS profit')
+                SUM(si.line_total - (COALESCE(NULLIF(si.purchase_price, 0), p.purchase_price, 0) * si.quantity)) AS profit')
             ->group_by('DATE(s.sale_date)')
             ->order_by('date', 'ASC')
             ->get()
@@ -3029,13 +3154,11 @@ class Api extends CI_Controller
         $data = json_decode($response, true);
         $rawConnected = $data['connected'] ?? false;
         $isConnected = ($rawConnected === true || $rawConnected === 'true' || $rawConnected === 1 || $rawConnected === 'ready');
-        $gatewayStatus = is_string($rawConnected) ? $rawConnected : ($isConnected ? 'connected' : 'disconnected');
 
         $this->send_response(true, 'WhatsApp status retrieved successfully.', [
-            'connected'      => $isConnected,
-            'gateway_status' => $gatewayStatus,
-            'connect_url'    => $connectUrl,
-            'details'        => $data
+            'connected'   => $isConnected,
+            'connect_url' => $connectUrl,
+            'details'     => $data
         ]);
     }
 
@@ -3060,10 +3183,9 @@ class Api extends CI_Controller
 
         if ($curlError || $response === false) {
             $this->send_response(false, 'Failed to fetch QR code from WhatsApp gateway.', [
-                'qr'             => null,
-                'connected'      => false,
-                'gateway_status' => 'offline',
-                'connect_url'    => $connectUrl
+                'qr'          => null,
+                'connected'   => false,
+                'connect_url' => $connectUrl
             ], 502);
             return;
         }
@@ -3071,13 +3193,11 @@ class Api extends CI_Controller
         $data = json_decode($response, true);
         $rawConnected = $data['connected'] ?? false;
         $isConnected = ($rawConnected === true || $rawConnected === 'true' || $rawConnected === 1 || $rawConnected === 'ready');
-        $gatewayStatus = is_string($rawConnected) ? $rawConnected : ($isConnected ? 'connected' : 'disconnected');
 
         $this->send_response(true, 'WhatsApp QR code retrieved.', [
-            'qr'             => $data['qr'] ?? '',
-            'connected'      => $isConnected,
-            'gateway_status' => $gatewayStatus,
-            'connect_url'    => $connectUrl
+            'qr'          => $data['qr'] ?? '',
+            'connected'   => $isConnected,
+            'connect_url' => $connectUrl
         ]);
     }
 

@@ -15,19 +15,12 @@ class Sales_model extends CI_Model
     }
 
     /**
-     * Get paginated and filtered sales list.
+     * Apply shared sales list filters to query builder.
      */
-    public function get_sales(int $adminId, array $filters = [], int $limit = 10, int $offset = 0): array
+    private function apply_sales_filters($query, array $filters = []): void
     {
-        $query = $this->db
-            ->select('sales.*, COALESCE(customers.name, "Walk-in Customer") AS customer_name, COALESCE(customers.phone, "-") AS customer_phone, COALESCE(customers.address, "-") AS customer_address, COUNT(sale_items.id) AS items_count, GROUP_CONCAT(sale_items.product_name SEPARATOR ", ") AS products_list, COALESCE(SUM(sale_items.line_total - (COALESCE(sale_items.purchase_price, 0) * sale_items.quantity)), 0) AS profit')
-            ->from('sales')
-            ->join('customers', 'customers.id = sales.customer_id', 'left')
-            ->join('sale_items', 'sale_items.sale_id = sales.id', 'left')
-            ->where('sales.admin_id', $adminId);
-
         if (!empty($filters['search'])) {
-            $search = trim($filters['search']);
+            $search = trim((string) $filters['search']);
             $query->group_start()
                 ->like('sales.invoice_number', $search)
                 ->or_like('customers.name', $search)
@@ -42,6 +35,31 @@ class Sales_model extends CI_Model
         if (!empty($filters['date_to'])) {
             $query->where('DATE(sales.sale_date) <=', $filters['date_to']);
         }
+
+        $status = strtolower(trim((string) ($filters['status'] ?? '')));
+        if ($status !== '' && $status !== 'all') {
+            $query->where('LOWER(COALESCE(NULLIF(sales.status, ""), "paid")) =', $status);
+        }
+
+        $customerId = (int) ($filters['customer_id'] ?? 0);
+        if ($customerId > 0) {
+            $query->where('sales.customer_id', $customerId);
+        }
+    }
+
+    /**
+     * Get paginated and filtered sales list.
+     */
+    public function get_sales(int $adminId, array $filters = [], int $limit = 10, int $offset = 0): array
+    {
+        $query = $this->db
+            ->select('sales.*, COALESCE(customers.name, "Walk-in Customer") AS customer_name, COALESCE(customers.phone, "-") AS customer_phone, COALESCE(customers.address, "-") AS customer_address, COUNT(sale_items.id) AS items_count, GROUP_CONCAT(sale_items.product_name SEPARATOR ", ") AS products_list, COALESCE(SUM(sale_items.line_total - (COALESCE(sale_items.purchase_price, 0) * sale_items.quantity)), 0) AS profit')
+            ->from('sales')
+            ->join('customers', 'customers.id = sales.customer_id', 'left')
+            ->join('sale_items', 'sale_items.sale_id = sales.id', 'left')
+            ->where('sales.admin_id', $adminId);
+
+        $this->apply_sales_filters($query, $filters);
 
         return $query
             ->group_by('sales.id')
@@ -61,22 +79,7 @@ class Sales_model extends CI_Model
             ->join('customers', 'customers.id = sales.customer_id', 'left')
             ->where('sales.admin_id', $adminId);
 
-        if (!empty($filters['search'])) {
-            $search = trim($filters['search']);
-            $query->group_start()
-                ->like('sales.invoice_number', $search)
-                ->or_like('customers.name', $search)
-                ->or_like('customers.phone', $search)
-                ->group_end();
-        }
-
-        if (!empty($filters['date_from'])) {
-            $query->where('DATE(sales.sale_date) >=', $filters['date_from']);
-        }
-
-        if (!empty($filters['date_to'])) {
-            $query->where('DATE(sales.sale_date) <=', $filters['date_to']);
-        }
+        $this->apply_sales_filters($query, $filters);
 
         return $query->count_all_results();
     }
