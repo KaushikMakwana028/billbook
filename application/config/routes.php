@@ -134,6 +134,12 @@ $route['api/whatsapp-logout'] = 'api/whatsapp_logout';
 $route['api/whatsapp/logout'] = 'api/whatsapp_logout';
 $route['api/send-invoice-whatsapp'] = 'api/send_invoice_whatsapp';
 $route['api/send_invoice_whatsapp'] = 'api/send_invoice_whatsapp';
+$route['api/plans'] = 'api/plans';
+$route['api/my-subscription'] = 'api/my_subscription';
+$route['api/create-subscription-order'] = 'api/create_subscription_order';
+$route['api/verify-subscription-payment'] = 'api/verify_subscription_payment';
+$route['api/razorpay-checkout'] = 'api/razorpay_checkout';
+$route['api/razorpay-callback'] = 'api/razorpay_callback';
 
 $route['404_override'] = '';
 $route['translate_uri_dashes'] = FALSE;

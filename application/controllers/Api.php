@@ -21,8 +21,10 @@ class Api extends CI_Controller
     public function __construct()
     {
         parent::__construct();
+        date_default_timezone_set('Asia/Kolkata');
 
-        $this->load->model(['General_model', 'Sales_model']);
+        $this->load->model(['General_model', 'Sales_model', 'Subscription_model']);
+        $this->db->query("SET time_zone = '+05:30'");
         $this->load->library(['form_validation']);
         $this->load->helper(['url', 'form']);
 
@@ -224,7 +226,7 @@ class Api extends CI_Controller
         return $decoded->data;
     }
 
-    private function require_token_user_id(): int
+    private function require_token_user_id(bool $requireActivePlan = true): int
     {
         $token_data = $this->validate_token();
         $user_id = (int) ($token_data->id ?? 0);
@@ -240,6 +242,16 @@ class Api extends CI_Controller
 
         if (!$user) {
             $this->send_response(false, 'User account not found or inactive.', null, 401);
+        }
+
+        if ($requireActivePlan) {
+            $subscription = $this->Subscription_model->get_user_subscription($user_id);
+            if (empty($subscription['has_active_plan'])) {
+                $this->send_response(false, 'Your plan has expired. Please buy a plan to continue.', [
+                    'plan_expired' => true,
+                    'subscription' => $subscription,
+                ], 403);
+            }
         }
 
         return $user_id;
@@ -453,6 +465,7 @@ class Api extends CI_Controller
 
         // Generate JWT
         $token = $this->generate_token($user);
+        $subscription = $this->Subscription_model->get_user_subscription((int) $new_user_id);
 
         $this->send_response(true, 'Registration successful. You are now logged in.', [
             'token' => $token,
@@ -466,7 +479,10 @@ class Api extends CI_Controller
                 'profile_image' => $this->resolve_profile_image($user->profile_image ?? ''),
                 'image'         => $this->resolve_profile_image($user->profile_image ?? ''), // alias
                 'role'          => (int) $user->role,
+                'created_on'    => $user->created_on,
+                'subscription'  => $subscription,
             ],
+            'subscription' => $subscription,
         ], 201);
     }
 
@@ -666,6 +682,7 @@ class Api extends CI_Controller
 
         // Cleanup used OTP row
         $this->db->where('id', $otp_row->id)->delete('user_login_otps');
+        $subscription = $this->Subscription_model->get_user_subscription((int) $user->id);
 
         $this->send_response(true, 'OTP verified. Login successful.', [
             'token' => $token,
@@ -679,7 +696,10 @@ class Api extends CI_Controller
                 'profile_image' => $this->resolve_profile_image($user->profile_image ?? ''),
                 'image'         => $this->resolve_profile_image($user->profile_image ?? ''), // alias
                 'role'          => (int) $user->role,
+                'created_on'    => $user->created_on,
+                'subscription'  => $subscription,
             ],
+            'subscription' => $subscription,
         ]);
     }
 
@@ -726,7 +746,7 @@ class Api extends CI_Controller
     public function get_my_profile(): void
     {
         $this->require_method('GET');
-        $user_id = $this->require_token_user_id();
+        $user_id = $this->require_token_user_id(false);
 
         $user = $this->db->get_where('users', ['id' => $user_id])->row();
 
@@ -746,6 +766,7 @@ class Api extends CI_Controller
         if (!empty($this->current_token)) {
             $profileData['token'] = $this->current_token;
         }
+        $profileData['subscription'] = $this->Subscription_model->get_user_subscription((int) $user_id);
 
         $this->send_response(true, 'Profile fetched successfully.', $profileData);
     }
@@ -2847,7 +2868,7 @@ class Api extends CI_Controller
     public function dashboard(): void
     {
         $this->require_method('GET');
-        $adminId = $this->require_token_user_id();
+        $adminId = $this->require_token_user_id(false);
 
         // ── Read filter inputs ─────────────────────────────────────────────
         $filter      = trim((string) ($this->input_value('filter')));
@@ -3071,6 +3092,7 @@ class Api extends CI_Controller
             'low_stock_products'      => $lowStockProducts,
             'recent_sales'            => $recentSales,
             'chart_data'              => $chartData,
+            'subscription'            => $this->Subscription_model->get_user_subscription($adminId),
         ];
 
         $this->send_response(true, 'Dashboard data fetched successfully.', $response);
@@ -3357,5 +3379,577 @@ class Api extends CI_Controller
             "Thank you for your business 🙏";
 
         return 'https://api.whatsapp.com/send?phone=' . $phone . '&text=' . rawurlencode($message);
+    }
+
+    /*=======================================================================
+    | SUBSCRIPTION PLANS & RAZORPAY PAYMENT ENDPOINTS
+    |=======================================================================*/
+
+    private function optional_token_user_id(): int
+    {
+        $header = $this->input->get_request_header('Authorization', true);
+        if (!$header || !preg_match('/Bearer\s(\S+)/', $header, $matches)) {
+            $cookieToken = $_COOKIE['bb_auth_token'] ?? (string) ($this->input->cookie('bb_auth_token') ?: '');
+            if (empty($cookieToken)) {
+                return 0;
+            }
+            $token = $cookieToken;
+        } else {
+            $token = $matches[1];
+        }
+
+        try {
+            $decoded = JWT::decode($token, new Key($this->jwt_secret, 'HS256'));
+            $userId = (int) ($decoded->data->id ?? 0);
+            if ($userId <= 0) {
+                return 0;
+            }
+            $user = $this->db->get_where('users', ['id' => $userId, 'isActive' => 1])->row();
+            return $user ? $userId : 0;
+        } catch (Exception $e) {
+            return 0;
+        }
+    }
+
+    private function razorpay_config(): array
+    {
+        $this->config->load('razorpay', FALSE, TRUE);
+        return [
+            'key_id'       => (string) ($this->config->item('razorpay_key_id') ?: ''),
+            'key_secret'   => (string) ($this->config->item('razorpay_key_secret') ?: ''),
+            'currency'     => (string) ($this->config->item('razorpay_currency') ?: 'INR'),
+            'company_name' => (string) ($this->config->item('razorpay_company_name') ?: 'VISION TECHNOLABS'),
+            'logo_url'     => (string) ($this->config->item('razorpay_logo_url') ?: ''),
+            'theme_color'  => (string) ($this->config->item('razorpay_theme_color') ?: '#2563eb'),
+            'test_mode'    => (bool) $this->config->item('razorpay_test_mode'),
+            'test_amount'  => (float) ($this->config->item('razorpay_test_amount') ?: 1),
+        ];
+    }
+
+    private function razorpay_api_request(string $method, string $path, ?array $payload = null): array
+    {
+        $cfg = $this->razorpay_config();
+        if (empty($cfg['key_id']) || empty($cfg['key_secret'])) {
+            return ['ok' => false, 'code' => 500, 'error' => 'Razorpay keys are not configured.', 'data' => null];
+        }
+
+        $url = 'https://api.razorpay.com/v1/' . ltrim($path, '/');
+        $ch = curl_init($url);
+
+        $opts = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD        => $cfg['key_id'] . ':' . $cfg['key_secret'],
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT        => 20,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+        ];
+
+        if (strtoupper($method) === 'POST') {
+            $opts[CURLOPT_POST] = true;
+            $opts[CURLOPT_POSTFIELDS] = json_encode($payload ?: []);
+        }
+
+        curl_setopt_array($ch, $opts);
+        $raw = curl_exec($ch);
+        $err = curl_error($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($err || $raw === false) {
+            return ['ok' => false, 'code' => 502, 'error' => $err ?: 'Razorpay network error', 'data' => null];
+        }
+
+        $decoded = json_decode($raw, true);
+        if ($httpCode < 200 || $httpCode >= 300 || !is_array($decoded)) {
+            $errMsg = $decoded['error']['description'] ?? ($decoded['error']['reason'] ?? 'Razorpay API failed');
+            return ['ok' => false, 'code' => $httpCode ?: 500, 'error' => $errMsg, 'data' => $decoded];
+        }
+
+        return ['ok' => true, 'code' => $httpCode, 'error' => null, 'data' => $decoded];
+    }
+
+    private function make_checkout_token(string $orderId, int $userId): string
+    {
+        $exp = time() + 3600;
+        $payload = base64_encode(json_encode([
+            'order_id' => $orderId,
+            'user_id'  => $userId,
+            'exp'      => $exp,
+        ]));
+        $sig = hash_hmac('sha256', $payload, $this->jwt_secret);
+        return $payload . '.' . $sig;
+    }
+
+    private function verify_checkout_token(string $token): ?array
+    {
+        $parts = explode('.', $token);
+        if (count($parts) !== 2) {
+            return null;
+        }
+        $expected = hash_hmac('sha256', $parts[0], $this->jwt_secret);
+        if (!hash_equals($expected, $parts[1])) {
+            return null;
+        }
+        $data = json_decode((string) base64_decode($parts[0]), true);
+        if (!is_array($data) || empty($data['order_id']) || empty($data['user_id'])) {
+            return null;
+        }
+        if ((int) ($data['exp'] ?? 0) < time()) {
+            return null;
+        }
+        return $data;
+    }
+
+    /*-----------------------------------------------------------------------
+    | GET PLANS (DB-DRIVEN) + CURRENT SUBSCRIPTION
+    | GET /api/plans
+    |-----------------------------------------------------------------------*/
+    public function plans(): void
+    {
+        $this->require_method('GET');
+
+        $plans = $this->Subscription_model->get_active_plans();
+        $userId = $this->optional_token_user_id();
+        $subscription = $userId > 0 ? $this->Subscription_model->get_user_subscription($userId) : null;
+        $cfg = $this->razorpay_config();
+
+        $this->send_response(true, 'Subscription plans fetched successfully.', [
+            'plans'        => $plans,
+            'subscription' => $subscription,
+            'currency'     => $cfg['currency'],
+            'test_mode'    => $cfg['test_mode'],
+        ]);
+    }
+
+    /*-----------------------------------------------------------------------
+    | GET MY SUBSCRIPTION & HISTORY
+    | GET /api/my-subscription
+    |-----------------------------------------------------------------------*/
+    public function my_subscription(): void
+    {
+        $this->require_method('GET');
+        $userId = $this->require_token_user_id(false);
+
+        $subscription = $this->Subscription_model->get_user_subscription($userId);
+        $plans = $this->Subscription_model->get_active_plans();
+        $history = $this->Subscription_model->get_user_payment_history($userId);
+
+        $this->send_response(true, 'Subscription details fetched successfully.', [
+            'subscription' => $subscription,
+            'plans'        => $plans,
+            'history'      => $history,
+        ]);
+    }
+
+    /*-----------------------------------------------------------------------
+    | CREATE RAZORPAY ORDER FOR SUBSCRIPTION
+    | POST /api/create-subscription-order
+    | Body: { "plan_id": 2 }
+    |-----------------------------------------------------------------------*/
+    public function create_subscription_order(): void
+    {
+        $this->require_method('POST');
+        $userId = $this->require_token_user_id(false);
+
+        $planId = (int) $this->input_value('plan_id');
+        if ($planId <= 0) {
+            $this->send_response(false, 'Valid plan_id is required.', null, 400);
+        }
+
+        $plan = $this->Subscription_model->get_plan_by_id($planId);
+        if (empty($plan)) {
+            $this->send_response(false, 'Selected plan not found or inactive.', null, 404);
+        }
+
+        if (!empty($plan['is_free']) || (float) $plan['price'] <= 0) {
+            $this->send_response(false, 'Free trial plan is automatically activated from your signup date.', null, 400);
+        }
+
+        $cfg = $this->razorpay_config();
+        $chargeAmount = $cfg['test_mode'] ? max(1.0, (float) $cfg['test_amount']) : (float) $plan['price'];
+        $amountPaise = (int) round($chargeAmount * 100);
+
+        $receipt = 'bb_sub_' . $userId . '_' . time();
+        $orderRes = $this->razorpay_api_request('POST', 'orders', [
+            'amount'          => $amountPaise,
+            'currency'        => $cfg['currency'],
+            'receipt'         => $receipt,
+            'payment_capture' => 1,
+            'notes'           => [
+                'user_id'   => (string) $userId,
+                'plan_id'   => (string) $plan['id'],
+                'plan_slug' => $plan['slug'],
+                'plan_name' => $plan['name'],
+            ],
+        ]);
+
+        if (!$orderRes['ok'] || empty($orderRes['data']['id'])) {
+            $this->send_response(
+                false,
+                'Could not initiate Razorpay order: ' . ($orderRes['error'] ?? 'Unknown error'),
+                null,
+                502
+            );
+        }
+
+        $order = $orderRes['data'];
+        $orderId = (string) $order['id'];
+
+        $paymentRecordId = $this->Subscription_model->create_payment_order_record(
+            $userId,
+            $plan,
+            $orderId,
+            $chargeAmount,
+            $amountPaise,
+            $cfg['currency'],
+            ['receipt' => $receipt, 'test_mode' => $cfg['test_mode']]
+        );
+
+        $user = $this->db->select('name, business_name, email, mobile')->where('id', $userId)->get('users')->row_array();
+        $checkoutToken = $this->make_checkout_token($orderId, $userId);
+        $checkoutUrl = base_url('api/razorpay-checkout?token=' . urlencode($checkoutToken));
+
+        $this->send_response(true, 'Razorpay order created successfully.', [
+            'order_id'          => $orderId,
+            'payment_record_id' => $paymentRecordId,
+            'key_id'            => $cfg['key_id'],
+            'amount'            => $chargeAmount,
+            'amount_paise'      => $amountPaise,
+            'currency'          => $cfg['currency'],
+            'company_name'      => $cfg['company_name'],
+            'logo_url'          => $cfg['logo_url'],
+            'theme_color'       => $cfg['theme_color'],
+            'checkout_url'      => $checkoutUrl,
+            'plan'              => $plan,
+            'prefill'           => [
+                'name'    => $user['business_name'] ?: ($user['name'] ?? ''),
+                'email'   => $user['email'] ?? '',
+                'contact' => $user['mobile'] ?? '',
+            ],
+        ], 201);
+    }
+
+    /*-----------------------------------------------------------------------
+    | HOSTED RAZORPAY CHECKOUT PAGE (FOR MOBILE BROWSER REDIRECT)
+    | GET /api/razorpay-checkout?token=...
+    |-----------------------------------------------------------------------*/
+    public function razorpay_checkout(): void
+    {
+        header('Content-Type: text/html; charset=UTF-8');
+
+        $token = trim((string) $this->input->get('token'));
+        $parsed = $this->verify_checkout_token($token);
+        if (empty($parsed)) {
+            $this->render_razorpay_result_page(false, 'Invalid or Expired Checkout Link', 'Please return to billbook24 and start the payment again.');
+            return;
+        }
+
+        $orderId = (string) $parsed['order_id'];
+        $userId = (int) $parsed['user_id'];
+
+        $payment = $this->Subscription_model->get_payment_by_order_id($orderId);
+        if (empty($payment) || (int) $payment['user_id'] !== $userId) {
+            $this->render_razorpay_result_page(false, 'Order Not Found', 'This payment order could not be found.');
+            return;
+        }
+
+        if ($payment['status'] === 'paid') {
+            $this->render_razorpay_result_page(true, 'Plan Already Activated', 'Your subscription payment is already confirmed. You may return to billbook24.');
+            return;
+        }
+
+        $plan = $this->Subscription_model->get_plan_by_id((int) $payment['plan_id']);
+        $user = $this->db->select('name, business_name, email, mobile')->where('id', $userId)->get('users')->row_array();
+        $cfg = $this->razorpay_config();
+
+        $callbackUrl = base_url('api/razorpay-callback');
+        $prefillName = $user['business_name'] ?: ($user['name'] ?? 'Customer');
+        $prefillEmail = $user['email'] ?? '';
+        $prefillContact = preg_replace('/\D+/', '', (string) ($user['mobile'] ?? ''));
+        if (strlen($prefillContact) === 10) {
+            $prefillContact = '+91' . $prefillContact;
+        }
+
+        $planLabel = ($plan['name'] ?? 'Subscription') . ' (' . ($plan['duration_label'] ?? '') . ')';
+        $amountRupees = number_format((float) $payment['amount'], 2);
+        ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title><?= htmlspecialchars($cfg['company_name']) ?> - Subscription Checkout</title>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<style>
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f8fafc; color:#0b2e59; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:20px; }
+  .card { width:100%; max-width:380px; background:#fff; border-radius:22px; padding:28px 22px; box-shadow:0 14px 36px rgba(11,46,89,0.08); text-align:center; border:1px solid #e8ecf2; }
+  .badge { display:inline-block; background:#eff6ff; color:<?= htmlspecialchars($cfg['theme_color']) ?>; font-weight:700; font-size:11px; letter-spacing:0.6px; padding:6px 12px; border-radius:999px; margin-bottom:14px; }
+  h1 { margin:0 0 6px; font-size:20px; font-weight:800; }
+  p { margin:0 0 16px; color:#64748b; font-size:13.5px; line-height:1.5; }
+  .amount { font-size:32px; font-weight:800; color:#0b2e59; margin:8px 0 18px; }
+  .btn { width:100%; border:none; border-radius:14px; padding:14px 18px; font-size:15px; font-weight:700; color:#fff; background:<?= htmlspecialchars($cfg['theme_color']) ?>; cursor:pointer; }
+  .cancelBtn { margin-top:10px; width:100%; border:1px solid #e2e8f0; border-radius:12px; padding:11px 16px; font-size:13.5px; font-weight:600; color:#475569; background:#fff; cursor:pointer; }
+  .note { margin-top:14px; font-size:12px; color:#64748b; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge"><?= htmlspecialchars($cfg['company_name']) ?> · SECURE PAY</div>
+    <h1><?= htmlspecialchars($planLabel) ?></h1>
+    <p>Complete your payment using UPI, Card, Netbanking, or Wallet.</p>
+    <div class="amount">₹<?= htmlspecialchars($amountRupees) ?></div>
+    <button id="payBtn" class="btn" onclick="openCheckout()">Pay ₹<?= htmlspecialchars($amountRupees) ?></button>
+    <button id="cancelBtn" class="cancelBtn" onclick="notifyRN({type:'payment_cancelled'})">Cancel &amp; Go Back</button>
+    <p id="statusMsg" class="note">Opening Razorpay secure checkout...</p>
+  </div>
+
+  <form id="verifyForm" method="POST" action="<?= htmlspecialchars($callbackUrl) ?>" style="display:none;">
+    <input type="hidden" name="razorpay_payment_id" id="rzp_payment_id" />
+    <input type="hidden" name="razorpay_order_id" id="rzp_order_id" />
+    <input type="hidden" name="razorpay_signature" id="rzp_signature" />
+    <input type="hidden" name="token" value="<?= htmlspecialchars($token) ?>" />
+  </form>
+
+  <script>
+    function notifyRN(obj) {
+      try {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify(obj));
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    var options = {
+      key: <?= json_encode($cfg['key_id']) ?>,
+      amount: <?= (int) $payment['amount_paise'] ?>,
+      currency: <?= json_encode($payment['currency']) ?>,
+      name: <?= json_encode($cfg['company_name']) ?>,
+      description: <?= json_encode($planLabel) ?>,
+      image: <?= json_encode($cfg['logo_url']) ?>,
+      order_id: <?= json_encode($orderId) ?>,
+      prefill: {
+        name: <?= json_encode($prefillName) ?>,
+        email: <?= json_encode($prefillEmail) ?>,
+        contact: <?= json_encode($prefillContact) ?>
+      },
+      theme: { color: <?= json_encode($cfg['theme_color']) ?> },
+      handler: function (response) {
+        document.getElementById('statusMsg').innerText = 'Verifying payment, please wait...';
+        var sent = notifyRN({
+          type: 'payment_success',
+          razorpay_payment_id: response.razorpay_payment_id,
+          razorpay_order_id: response.razorpay_order_id,
+          razorpay_signature: response.razorpay_signature
+        });
+        if (!sent) {
+          document.getElementById('rzp_payment_id').value = response.razorpay_payment_id;
+          document.getElementById('rzp_order_id').value = response.razorpay_order_id;
+          document.getElementById('rzp_signature').value = response.razorpay_signature;
+          document.getElementById('verifyForm').submit();
+        }
+      },
+      modal: {
+        ondismiss: function () {
+          document.getElementById('statusMsg').innerText = 'Payment cancelled. Tap Pay to retry.';
+          notifyRN({ type: 'payment_cancelled' });
+        }
+      }
+    };
+
+    function openCheckout() {
+      if (typeof Razorpay === 'undefined') {
+        document.getElementById('statusMsg').innerText = 'Unable to load Razorpay. Check your internet connection and tap Pay.';
+        return;
+      }
+      var rzp = new Razorpay(options);
+      rzp.on('payment.failed', function (resp) {
+        var msg = (resp && resp.error && resp.error.description) ? resp.error.description : 'Payment failed.';
+        document.getElementById('statusMsg').innerText = msg;
+        notifyRN({
+          type: 'payment_failed',
+          description: msg,
+          code: resp && resp.error ? resp.error.code : '',
+          reason: resp && resp.error ? resp.error.reason : ''
+        });
+      });
+      rzp.open();
+    }
+
+    window.addEventListener('load', function () {
+      setTimeout(openCheckout, 200);
+    });
+  </script>
+</body>
+</html>
+        <?php
+        exit;
+    }
+
+    /*-----------------------------------------------------------------------
+    | RAZORPAY CHECKOUT CALLBACK (BROWSER POST)
+    | POST /api/razorpay-callback
+    |-----------------------------------------------------------------------*/
+    public function razorpay_callback(): void
+    {
+        header('Content-Type: text/html; charset=UTF-8');
+
+        $orderId   = trim((string) ($this->input->post('razorpay_order_id') ?: $this->input->get('razorpay_order_id')));
+        $paymentId = trim((string) ($this->input->post('razorpay_payment_id') ?: $this->input->get('razorpay_payment_id')));
+        $signature = trim((string) ($this->input->post('razorpay_signature') ?: $this->input->get('razorpay_signature')));
+
+        if ($orderId === '' || $paymentId === '' || $signature === '') {
+            $this->render_razorpay_result_page(false, 'Incomplete Payment Details', 'Required Razorpay parameters were missing. Please verify in the app.');
+            return;
+        }
+
+        $cfg = $this->razorpay_config();
+        $expectedSig = hash_hmac('sha256', $orderId . '|' . $paymentId, $cfg['key_secret']);
+
+        if (!hash_equals($expectedSig, $signature)) {
+            $this->render_razorpay_result_page(false, 'Payment Verification Failed', 'Invalid payment signature detected.');
+            return;
+        }
+
+        try {
+            $sub = $this->Subscription_model->activate_subscription_from_payment($orderId, $paymentId, $signature, [
+                'verified_via' => 'browser_callback',
+            ]);
+            $msg = 'Your "' . ($sub['plan_name'] ?? 'Subscription') . '" is now active until ' . ($sub['end_date'] ?? '') . '. Please return to the billbook24 app.';
+            $this->render_razorpay_result_page(true, 'Payment Successful!', $msg);
+        } catch (Exception $e) {
+            $this->render_razorpay_result_page(false, 'Activation Error', $e->getMessage());
+        }
+    }
+
+    private function render_razorpay_result_page(bool $success, string $title, string $message): void
+    {
+        $accent = $success ? '#16a34a' : '#e5484d';
+        $icon = $success ? '✓' : '!';
+        ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title><?= htmlspecialchars($title) ?></title>
+<style>
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f4f6fb; color:#0b2e59; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:20px; }
+  .card { width:100%; max-width:420px; background:#fff; border-radius:22px; padding:32px 24px; box-shadow:0 16px 40px rgba(11,46,89,0.10); text-align:center; }
+  .circle { width:64px; height:64px; border-radius:32px; background:<?= $accent ?>; color:#fff; font-size:32px; font-weight:800; line-height:64px; margin:0 auto 16px; }
+  h1 { margin:0 0 8px; font-size:22px; }
+  p { margin:0 0 22px; color:#475569; font-size:14.5px; line-height:1.55; }
+  .btn { display:inline-block; background:#0b2e59; color:#fff; text-decoration:none; padding:13px 26px; border-radius:12px; font-weight:700; font-size:14px; border:none; cursor:pointer; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="circle"><?= $icon ?></div>
+    <h1><?= htmlspecialchars($title) ?></h1>
+    <p><?= htmlspecialchars($message) ?></p>
+    <button class="btn" onclick="try{window.location.href='billbook24://payment-success';}catch(e){} setTimeout(function(){window.close();},300);">Return to billbook24</button>
+  </div>
+  <script>
+    try {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'payment_callback_result',
+          success: <?= $success ? 'true' : 'false' ?>,
+          title: <?= json_encode($title) ?>,
+          message: <?= json_encode($message) ?>
+        }));
+      }
+    } catch (e) {}
+  </script>
+</body>
+</html>
+        <?php
+        exit;
+    }
+
+    /*-----------------------------------------------------------------------
+    | VERIFY SUBSCRIPTION PAYMENT (MOBILE APP POLL OR DIRECT VERIFY)
+    | POST /api/verify-subscription-payment
+    | Body: { "order_id", "razorpay_payment_id"?, "razorpay_signature"? }
+    |-----------------------------------------------------------------------*/
+    public function verify_subscription_payment(): void
+    {
+        $this->require_method('POST');
+        $userId = $this->require_token_user_id(false);
+
+        $orderId   = trim((string) $this->input_value('order_id', $this->input_value('razorpay_order_id')));
+        $paymentId = trim((string) $this->input_value('razorpay_payment_id'));
+        $signature = trim((string) $this->input_value('razorpay_signature'));
+
+        if ($orderId === '') {
+            $this->send_response(false, 'order_id is required.', null, 400);
+        }
+
+        $payment = $this->Subscription_model->get_payment_by_order_id($orderId);
+        if (empty($payment) || (int) $payment['user_id'] !== $userId) {
+            $this->send_response(false, 'Payment order not found for your account.', null, 404);
+        }
+
+        // Already paid (e.g., activated by browser callback)
+        if ($payment['status'] === 'paid') {
+            $subscription = $this->Subscription_model->get_user_subscription($userId);
+            $this->send_response(true, 'Subscription is active.', [
+                'verified'       => true,
+                'payment_status' => 'paid',
+                'subscription'   => $subscription,
+            ]);
+        }
+
+        // Case 1: Signature sent directly from client
+        if ($paymentId !== '' && $signature !== '') {
+            $cfg = $this->razorpay_config();
+            $expected = hash_hmac('sha256', $orderId . '|' . $paymentId, $cfg['key_secret']);
+            if (!hash_equals($expected, $signature)) {
+                $this->send_response(false, 'Invalid payment signature.', [
+                    'verified'       => false,
+                    'payment_status' => 'failed',
+                ], 400);
+            }
+
+            $subscription = $this->Subscription_model->activate_subscription_from_payment($orderId, $paymentId, $signature, [
+                'verified_via' => 'api_signature',
+            ]);
+
+            $this->send_response(true, 'Payment verified and subscription activated.', [
+                'verified'       => true,
+                'payment_status' => 'paid',
+                'subscription'   => $subscription,
+            ]);
+        }
+
+        // Case 2: Query Razorpay Order Payments API directly
+        $rzpRes = $this->razorpay_api_request('GET', 'orders/' . urlencode($orderId) . '/payments');
+        if ($rzpRes['ok'] && !empty($rzpRes['data']['items']) && is_array($rzpRes['data']['items'])) {
+            foreach ($rzpRes['data']['items'] as $item) {
+                $st = strtolower((string) ($item['status'] ?? ''));
+                if (in_array($st, ['captured', 'authorized'], true) && !empty($item['id'])) {
+                    $subscription = $this->Subscription_model->activate_subscription_from_payment(
+                        $orderId,
+                        (string) $item['id'],
+                        '',
+                        ['verified_via' => 'razorpay_orders_api', 'rzp_status' => $st]
+                    );
+
+                    $this->send_response(true, 'Payment confirmed and subscription activated.', [
+                        'verified'       => true,
+                        'payment_status' => 'paid',
+                        'subscription'   => $subscription,
+                    ]);
+                }
+            }
+        }
+
+        $subscription = $this->Subscription_model->get_user_subscription($userId);
+        $this->send_response(true, 'Payment is not completed yet.', [
+            'verified'       => false,
+            'payment_status' => $payment['status'],
+            'subscription'   => $subscription,
+        ]);
     }
 }

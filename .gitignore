@@ -33,4 +33,5 @@ user_guide_src/cilexer/pycilexer.egg-info/*
 
 # WhatsApp configuration and library files
 application/config/whatsapp_official.php
+application/config/razorpay.php
 application/libraries/Whatsapp_sender.php

@@ -11,7 +11,31 @@ class Sales_model extends CI_Model
     public function __construct()
     {
         parent::__construct();
+        date_default_timezone_set('Asia/Kolkata');
         $this->load->database();
+        $this->db->query("SET time_zone = '+05:30'");
+    }
+
+    /**
+     * Preserve current Asia/Kolkata time when caller passes a date-only string (YYYY-MM-DD).
+     */
+    private function normalize_sale_datetime(?string $rawDate): string
+    {
+        $raw = trim((string) $rawDate);
+        if ($raw === '') {
+            return date('Y-m-d H:i:s');
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+            return $raw . ' ' . date('H:i:s');
+        }
+        $ts = strtotime(str_replace('/', '-', $raw));
+        if ($ts === false) {
+            return date('Y-m-d H:i:s');
+        }
+        if (date('H:i:s', $ts) === '00:00:00' && !preg_match('/00:00:00/', $raw)) {
+            return date('Y-m-d', $ts) . ' ' . date('H:i:s');
+        }
+        return date('Y-m-d H:i:s', $ts);
     }
 
     /**
@@ -297,7 +321,7 @@ class Sales_model extends CI_Model
 
             $invoiceNumber = $this->generate_invoice_number($adminId);
             $notes = htmlspecialchars(trim((string)($data['notes'] ?? '')), ENT_QUOTES, 'UTF-8');
-            $saleDate = !empty($data['sale_date']) ? date('Y-m-d H:i:s', strtotime($data['sale_date'])) : date('Y-m-d H:i:s');
+            $saleDate = $this->normalize_sale_datetime($data['sale_date'] ?? null);
 
             $this->db->insert('sales', [
                 'admin_id' => $adminId,
@@ -466,7 +490,7 @@ class Sales_model extends CI_Model
             $customerId = $this->find_or_create_customer($adminId, $customerName, $customerPhone, $customerAddress);
 
             $notes = htmlspecialchars(trim((string)($data['notes'] ?? '')), ENT_QUOTES, 'UTF-8');
-            $saleDate = !empty($data['sale_date']) ? date('Y-m-d H:i:s', strtotime($data['sale_date'])) : date('Y-m-d H:i:s');
+            $saleDate = $this->normalize_sale_datetime($data['sale_date'] ?? null);
 
             $this->db->where('id', $saleId)->where('admin_id', $adminId)->update('sales', [
                 'customer_id' => $customerId,
