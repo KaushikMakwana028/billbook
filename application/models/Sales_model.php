@@ -131,9 +131,32 @@ class Sales_model extends CI_Model
             ->get('sale_items')
             ->result_array();
 
-        // Resolve product default image URLs if needed
+        // Resolve product default image URLs & normalized discount alias
+        $computedGross = 0.0;
+        $computedLineDiscount = 0.0; 
+        $computedLineNet = 0.0;
         foreach ($items as &$item) {
             $item['product_image_url'] = $this->resolve_product_image($item['product_image'] ?? '');
+            $qty = (int) ($item['quantity'] ?? 1);
+            $unitPrice = (float) ($item['unit_price'] ?? 0);
+            $lineDisc = (float) ($item['discount_amount'] ?? $item['discount'] ?? 0);
+            $lineTotal = (float) ($item['line_total'] ?? max(0, ($unitPrice * $qty) - $lineDisc));
+            $item['discount'] = $lineDisc;
+            $item['discount_amount'] = $lineDisc;
+            $computedGross += ($unitPrice * $qty);
+            $computedLineDiscount += $lineDisc;
+            $computedLineNet += $lineTotal;
+        }
+        unset($item);
+
+        if ((float) ($sale['subtotal'] ?? 0) <= 0 && $computedGross > 0) {
+            $sale['subtotal'] = $computedGross;
+        }
+        if ((float) ($sale['discount_amount'] ?? 0) <= 0 && $computedLineDiscount > 0) {
+            $sale['discount_amount'] = $computedLineDiscount;
+        }
+        if ((float) ($sale['grand_total'] ?? 0) <= 0 && $computedLineNet > 0) {
+            $sale['grand_total'] = $computedLineNet;
         }
 
         $sale['items'] = $items;

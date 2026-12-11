@@ -74,7 +74,6 @@ class Api extends CI_Controller
             http_response_code(200);
             exit;
         }
-
     }
 
     /*=======================================================================
@@ -824,7 +823,7 @@ class Api extends CI_Controller
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 $this->send_response(false, 'Please enter a valid email address.', null, 400);
             }
-            
+
             // Check if duplicate
             $duplicate = $this->db
                 ->where('email', $email)
@@ -2209,12 +2208,12 @@ class Api extends CI_Controller
         $amount       = !empty($details['amount']) ? $details['amount'] : '0.00';
 
         $caption = "Greetings from {$businessName} 👏\n\n"
-                 . "Dear {$customerName},\n"
-                 . "We are pleased to have you as a valued customer.\n\n"
-                 . "📄 Invoice No: *{$invoiceNo}*\n"
-                 . "💰 Amount: *₹{$amount}*\n\n"
-                 . "Please find attached your invoice.\n"
-                 . "Thank you for your business 🙏";
+            . "Dear {$customerName},\n"
+            . "We are pleased to have you as a valued customer.\n\n"
+            . "📄 Invoice No: *{$invoiceNo}*\n"
+            . "💰 Amount: *₹{$amount}*\n\n"
+            . "Please find attached your invoice.\n"
+            . "Thank you for your business 🙏";
 
         $payload = json_encode([
             'userId'   => (string)$adminId,
@@ -2352,7 +2351,6 @@ class Api extends CI_Controller
                 'whatsapp_url' => $whatsappUrl,
                 'whatsapp_route' => $waRoute
             ], 201);
-
         } catch (Exception $e) {
             $this->send_response(false, $e->getMessage(), null, 400);
         }
@@ -2411,7 +2409,6 @@ class Api extends CI_Controller
                 'invoice_image_url' => $imageUrl,
                 'print_invoice_url' => base_url('sales/print_invoice/' . $saleId)
             ]);
-
         } catch (Exception $e) {
             $this->send_response(false, $e->getMessage(), null, 400);
         }
@@ -3067,7 +3064,7 @@ class Api extends CI_Controller
         $chartData = [
             'labels'       => $labels,
             'sales_values' => $salesValues,
-            'profit_values'=> $profitValues,
+            'profit_values' => $profitValues,
             'total_sales'  => array_sum($salesValues),
             'total_profit' => array_sum($profitValues),
         ];
@@ -3672,118 +3669,223 @@ class Api extends CI_Controller
 
         $planLabel = ($plan['name'] ?? 'Subscription') . ' (' . ($plan['duration_label'] ?? '') . ')';
         $amountRupees = number_format((float) $payment['amount'], 2);
-        ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title><?= htmlspecialchars($cfg['company_name']) ?> - Subscription Checkout</title>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<style>
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f8fafc; color:#0b2e59; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:20px; }
-  .card { width:100%; max-width:380px; background:#fff; border-radius:22px; padding:28px 22px; box-shadow:0 14px 36px rgba(11,46,89,0.08); text-align:center; border:1px solid #e8ecf2; }
-  .badge { display:inline-block; background:#eff6ff; color:<?= htmlspecialchars($cfg['theme_color']) ?>; font-weight:700; font-size:11px; letter-spacing:0.6px; padding:6px 12px; border-radius:999px; margin-bottom:14px; }
-  h1 { margin:0 0 6px; font-size:20px; font-weight:800; }
-  p { margin:0 0 16px; color:#64748b; font-size:13.5px; line-height:1.5; }
-  .amount { font-size:32px; font-weight:800; color:#0b2e59; margin:8px 0 18px; }
-  .btn { width:100%; border:none; border-radius:14px; padding:14px 18px; font-size:15px; font-weight:700; color:#fff; background:<?= htmlspecialchars($cfg['theme_color']) ?>; cursor:pointer; }
-  .cancelBtn { margin-top:10px; width:100%; border:1px solid #e2e8f0; border-radius:12px; padding:11px 16px; font-size:13.5px; font-weight:600; color:#475569; background:#fff; cursor:pointer; }
-  .note { margin-top:14px; font-size:12px; color:#64748b; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="badge"><?= htmlspecialchars($cfg['company_name']) ?> · SECURE PAY</div>
-    <h1><?= htmlspecialchars($planLabel) ?></h1>
-    <p>Complete your payment using UPI, Card, Netbanking, or Wallet.</p>
-    <div class="amount">₹<?= htmlspecialchars($amountRupees) ?></div>
-    <button id="payBtn" class="btn" onclick="openCheckout()">Pay ₹<?= htmlspecialchars($amountRupees) ?></button>
-    <button id="cancelBtn" class="cancelBtn" onclick="notifyRN({type:'payment_cancelled'})">Cancel &amp; Go Back</button>
-    <p id="statusMsg" class="note">Opening Razorpay secure checkout...</p>
-  </div>
+?>
+        <!DOCTYPE html>
+        <html lang="en">
 
-  <form id="verifyForm" method="POST" action="<?= htmlspecialchars($callbackUrl) ?>" style="display:none;">
-    <input type="hidden" name="razorpay_payment_id" id="rzp_payment_id" />
-    <input type="hidden" name="razorpay_order_id" id="rzp_order_id" />
-    <input type="hidden" name="razorpay_signature" id="rzp_signature" />
-    <input type="hidden" name="token" value="<?= htmlspecialchars($token) ?>" />
-  </form>
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title><?= htmlspecialchars($cfg['company_name']) ?> - Subscription Checkout</title>
+            <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+            <style>
+                * {
+                    box-sizing: border-box;
+                }
 
-  <script>
-    function notifyRN(obj) {
-      try {
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-          window.ReactNativeWebView.postMessage(JSON.stringify(obj));
-          return true;
-        }
-      } catch (e) {}
-      return false;
-    }
+                body {
+                    margin: 0;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    background: #f4f6fb;
+                    color: #0b2e59;
+                    display: flex;
+                    min-height: 100vh;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 18px;
+                }
 
-    var options = {
-      key: <?= json_encode($cfg['key_id']) ?>,
-      amount: <?= (int) $payment['amount_paise'] ?>,
-      currency: <?= json_encode($payment['currency']) ?>,
-      name: <?= json_encode($cfg['company_name']) ?>,
-      description: <?= json_encode($planLabel) ?>,
-      image: <?= json_encode($cfg['logo_url']) ?>,
-      order_id: <?= json_encode($orderId) ?>,
-      prefill: {
-        name: <?= json_encode($prefillName) ?>,
-        email: <?= json_encode($prefillEmail) ?>,
-        contact: <?= json_encode($prefillContact) ?>
-      },
-      theme: { color: <?= json_encode($cfg['theme_color']) ?> },
-      handler: function (response) {
-        document.getElementById('statusMsg').innerText = 'Verifying payment, please wait...';
-        var sent = notifyRN({
-          type: 'payment_success',
-          razorpay_payment_id: response.razorpay_payment_id,
-          razorpay_order_id: response.razorpay_order_id,
-          razorpay_signature: response.razorpay_signature
-        });
-        if (!sent) {
-          document.getElementById('rzp_payment_id').value = response.razorpay_payment_id;
-          document.getElementById('rzp_order_id').value = response.razorpay_order_id;
-          document.getElementById('rzp_signature').value = response.razorpay_signature;
-          document.getElementById('verifyForm').submit();
-        }
-      },
-      modal: {
-        ondismiss: function () {
-          document.getElementById('statusMsg').innerText = 'Payment cancelled. Tap Pay to retry.';
-          notifyRN({ type: 'payment_cancelled' });
-        }
-      }
-    };
+                .card {
+                    width: 100%;
+                    max-width: 360px;
+                    background: #fff;
+                    border-radius: 24px;
+                    padding: 28px 22px;
+                    box-shadow: 0 16px 40px rgba(11, 46, 89, 0.09);
+                    text-align: center;
+                    border: 1px solid #e8ecf2;
+                }
 
-    function openCheckout() {
-      if (typeof Razorpay === 'undefined') {
-        document.getElementById('statusMsg').innerText = 'Unable to load Razorpay. Check your internet connection and tap Pay.';
-        return;
-      }
-      var rzp = new Razorpay(options);
-      rzp.on('payment.failed', function (resp) {
-        var msg = (resp && resp.error && resp.error.description) ? resp.error.description : 'Payment failed.';
-        document.getElementById('statusMsg').innerText = msg;
-        notifyRN({
-          type: 'payment_failed',
-          description: msg,
-          code: resp && resp.error ? resp.error.code : '',
-          reason: resp && resp.error ? resp.error.reason : ''
-        });
-      });
-      rzp.open();
-    }
+                .spinner {
+                    width: 48px;
+                    height: 48px;
+                    border-radius: 50%;
+                    border: 3.5px solid #e2e8f0;
+                    border-top-color: #f28c1e;
+                    animation: spin 0.85s linear infinite;
+                    margin: 0 auto 14px;
+                }
 
-    window.addEventListener('load', function () {
-      setTimeout(openCheckout, 200);
-    });
-  </script>
-</body>
-</html>
-        <?php
+                @keyframes spin {
+                    to {
+                        transform: rotate(360deg);
+                    }
+                }
+
+                .badge {
+                    display: inline-block;
+                    background: #eff6ff;
+                    color: <?= htmlspecialchars($cfg['theme_color']) ?>;
+                    font-weight: 800;
+                    font-size: 10.5px; 
+                    letter-spacing: 0.6px;
+                    padding: 5px 12px;
+                    border-radius: 999px;
+                    margin-bottom: 12px;
+                }
+
+                h1 {
+                    margin: 0 0 6px;
+                    font-size: 19px;
+                    font-weight: 800;
+                    color: #0b2e59;
+                }
+
+                p {
+                    margin: 0 0 14px;
+                    color: #64748b;
+                    font-size: 13px;
+                    line-height: 1.5;
+                }
+
+                .amount {
+                    font-size: 32px;
+                    font-weight: 800;
+                    color: #0b2e59;
+                    margin: 6px 0 18px;
+                }
+
+                .btn {
+                    width: 100%;
+                    border: none;
+                    border-radius: 14px;
+                    padding: 14px 18px;
+                    font-size: 15px;
+                    font-weight: 700;
+                    color: #fff;
+                    background: linear-gradient(135deg, #0b2e59, #134a85);
+                    cursor: pointer;
+                }
+
+                .cancelBtn {
+                    margin-top: 10px;
+                    width: 100%;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 12px;
+                    padding: 11px 16px;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: #64748b;
+                    background: #fff;
+                    cursor: pointer;
+                }
+
+                .note {
+                    margin-top: 14px;
+                    font-size: 12px;
+                    color: #64748b;
+                }
+            </style>
+        </head>
+
+        <body>
+            <div class="card">
+                <div class="spinner"></div>
+                <div class="badge"><?= htmlspecialchars($cfg['company_name']) ?> · RAZORPAY</div>
+                <h1><?= htmlspecialchars($planLabel) ?></h1>
+                <p>Launching Razorpay payment sheet for UPI, Cards &amp; NetBanking.</p>
+                <div class="amount">₹<?= htmlspecialchars($amountRupees) ?></div>
+                <button id="payBtn" class="btn" onclick="openCheckout()">Open Payment Sheet</button>
+                <button id="cancelBtn" class="cancelBtn" onclick="notifyRN({type:'payment_cancelled'})">Cancel Payment</button>
+                <p id="statusMsg" class="note">Connecting to Razorpay...</p>
+            </div>
+
+            <form id="verifyForm" method="POST" action="<?= htmlspecialchars($callbackUrl) ?>" style="display:none;">
+                <input type="hidden" name="razorpay_payment_id" id="rzp_payment_id" />
+                <input type="hidden" name="razorpay_order_id" id="rzp_order_id" />
+                <input type="hidden" name="razorpay_signature" id="rzp_signature" />
+                <input type="hidden" name="token" value="<?= htmlspecialchars($token) ?>" />
+            </form>
+
+            <script>
+                function notifyRN(obj) {
+                    try {
+                        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                            window.ReactNativeWebView.postMessage(JSON.stringify(obj));
+                            return true;
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
+                var options = {
+                    key: <?= json_encode($cfg['key_id']) ?>,
+                    amount: <?= (int) $payment['amount_paise'] ?>,
+                    currency: <?= json_encode($payment['currency']) ?>,
+                    name: <?= json_encode($cfg['company_name']) ?>,
+                    description: <?= json_encode($planLabel) ?>,
+                    image: <?= json_encode($cfg['logo_url']) ?>,
+                    order_id: <?= json_encode($orderId) ?>,
+                    prefill: {
+                        name: <?= json_encode($prefillName) ?>,
+                        email: <?= json_encode($prefillEmail) ?>,
+                        contact: <?= json_encode($prefillContact) ?>
+                    },
+                    theme: {
+                        color: <?= json_encode($cfg['theme_color']) ?>
+                    },
+                    handler: function(response) {
+                        document.getElementById('statusMsg').innerText = 'Verifying payment, please wait...';
+                        var sent = notifyRN({
+                            type: 'payment_success',
+                            razorpay_payment_id: response.razorpay_payment_id,
+                            razorpay_order_id: response.razorpay_order_id,
+                            razorpay_signature: response.razorpay_signature
+                        });
+                        if (!sent) {
+                            document.getElementById('rzp_payment_id').value = response.razorpay_payment_id;
+                            document.getElementById('rzp_order_id').value = response.razorpay_order_id;
+                            document.getElementById('rzp_signature').value = response.razorpay_signature;
+                            document.getElementById('verifyForm').submit();
+                        }
+                    },
+                    modal: {
+                        ondismiss: function() {
+                            document.getElementById('statusMsg').innerText = 'Payment cancelled. Tap Pay to retry.';
+                            notifyRN({
+                                type: 'payment_cancelled'
+                            });
+                        }
+                    }
+                };
+
+                function openCheckout() {
+                    if (typeof Razorpay === 'undefined') {
+                        document.getElementById('statusMsg').innerText = 'Unable to load Razorpay. Check your internet connection and tap Pay.';
+                        return;
+                    }
+                    var rzp = new Razorpay(options);
+                    rzp.on('payment.failed', function(resp) {
+                        var msg = (resp && resp.error && resp.error.description) ? resp.error.description : 'Payment failed.';
+                        document.getElementById('statusMsg').innerText = msg;
+                        notifyRN({
+                            type: 'payment_failed',
+                            description: msg,
+                            code: resp && resp.error ? resp.error.code : '',
+                            reason: resp && resp.error ? resp.error.reason : ''
+                        });
+                    });
+                    rzp.open();
+                }
+
+                window.addEventListener('load', function() {
+                    setTimeout(openCheckout, 200);
+                });
+            </script>
+        </body>
+
+        </html>
+    <?php
         exit;
     }
 
@@ -3827,44 +3929,99 @@ class Api extends CI_Controller
     {
         $accent = $success ? '#16a34a' : '#e5484d';
         $icon = $success ? '✓' : '!';
-        ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title><?= htmlspecialchars($title) ?></title>
-<style>
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f4f6fb; color:#0b2e59; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:20px; }
-  .card { width:100%; max-width:420px; background:#fff; border-radius:22px; padding:32px 24px; box-shadow:0 16px 40px rgba(11,46,89,0.10); text-align:center; }
-  .circle { width:64px; height:64px; border-radius:32px; background:<?= $accent ?>; color:#fff; font-size:32px; font-weight:800; line-height:64px; margin:0 auto 16px; }
-  h1 { margin:0 0 8px; font-size:22px; }
-  p { margin:0 0 22px; color:#475569; font-size:14.5px; line-height:1.55; }
-  .btn { display:inline-block; background:#0b2e59; color:#fff; text-decoration:none; padding:13px 26px; border-radius:12px; font-weight:700; font-size:14px; border:none; cursor:pointer; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="circle"><?= $icon ?></div>
-    <h1><?= htmlspecialchars($title) ?></h1>
-    <p><?= htmlspecialchars($message) ?></p>
-    <button class="btn" onclick="try{window.location.href='billbook24://payment-success';}catch(e){} setTimeout(function(){window.close();},300);">Return to billbook24</button>
-  </div>
-  <script>
-    try {
-      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'payment_callback_result',
-          success: <?= $success ? 'true' : 'false' ?>,
-          title: <?= json_encode($title) ?>,
-          message: <?= json_encode($message) ?>
-        }));
-      }
-    } catch (e) {}
-  </script>
-</body>
-</html>
-        <?php
+    ?>
+        <!DOCTYPE html>
+        <html lang="en">
+
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title><?= htmlspecialchars($title) ?></title>
+            <style>
+                body {
+                    margin: 0;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    background: #f4f6fb;
+                    color: #0b2e59;
+                    display: flex;
+                    min-height: 100vh;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 20px;
+                }
+
+                .card {
+                    width: 100%;
+                    max-width: 420px;
+                    background: #fff;
+                    border-radius: 22px;
+                    padding: 32px 24px;
+                    box-shadow: 0 16px 40px rgba(11, 46, 89, 0.10);
+                    text-align: center;
+                }
+
+                .circle {
+                    width: 64px;
+                    height: 64px;
+                    border-radius: 32px;
+                    background: <?= $accent ?>;
+                    color: #fff;
+                    font-size: 32px;
+                    font-weight: 800;
+                    line-height: 64px;
+                    margin: 0 auto 16px;
+                }
+
+                h1 {
+                    margin: 0 0 8px;
+                    font-size: 22px;
+                }
+
+                p {
+                    margin: 0 0 22px;
+                    color: #475569;
+                    font-size: 14.5px;
+                    line-height: 1.55;
+                }
+
+                .btn {
+                    display: inline-block;
+                    background: #0b2e59;
+                    color: #fff;
+                    text-decoration: none;
+                    padding: 13px 26px;
+                    border-radius: 12px;
+                    font-weight: 700;
+                    font-size: 14px;
+                    border: none;
+                    cursor: pointer;
+                }
+            </style>
+        </head>
+
+        <body>
+            <div class="card">
+                <div class="circle"><?= $icon ?></div>
+                <h1><?= htmlspecialchars($title) ?></h1>
+                <p><?= htmlspecialchars($message) ?></p>
+                <button class="btn" onclick="try{window.location.href='billbook24://payment-success';}catch(e){} setTimeout(function(){window.close();},300);">Return to billbook24</button>
+            </div>
+            <script>
+                try {
+                    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                        window.ReactNativeWebView.postMessage(JSON.stringify({
+                            type: 'payment_callback_result',
+                            success: <?= $success ? 'true' : 'false' ?>,
+                            title: <?= json_encode($title) ?>,
+                            message: <?= json_encode($message) ?>
+                        }));
+                    }
+                } catch (e) {}
+            </script>
+        </body>
+
+        </html>
+<?php
         exit;
     }
 
@@ -3951,5 +4108,241 @@ class Api extends CI_Controller
             'payment_status' => $payment['status'],
             'subscription'   => $subscription,
         ]);
+    }
+
+    /*-----------------------------------------------------------------------
+    | DELETE ACCOUNT (PERMANENTLY REMOVES USER AND ALL BUSINESS DATA)
+    | POST|DELETE /api/delete-account
+    | Body: { "confirm_text": "DELETE" }
+    |-----------------------------------------------------------------------*/
+    public function delete_account(): void
+    {
+        $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? '');
+        if ($method === 'OPTIONS') {
+            $this->send_response(true, 'OK', null, 200);
+        }
+        if (!in_array($method, ['POST', 'DELETE'], true)) {
+            $this->send_response(false, 'Method not allowed. Please use POST or DELETE.', null, 405);
+        }
+
+        $decoded = $this->validate_token(true);
+        $userId = $this->require_token_user_id(false);
+
+        $confirmText = trim((string) $this->input_value('confirm_text', $this->input_value('confirmation')));
+        if (strtoupper($confirmText) !== 'DELETE') {
+            $this->send_response(false, 'Please type DELETE to confirm permanent account deletion.', null, 400);
+        }
+
+        $user = $this->db->get_where('users', ['id' => $userId])->row_array();
+        if (empty($user)) {
+            $this->send_response(false, 'User account not found.', null, 404);
+        }
+
+        $saleRows = $this->db->select('id')->where('admin_id', $userId)->get('sales')->result_array();
+        $saleIds = array_map('intval', array_column($saleRows, 'id'));
+        $invSettings = $this->db->select('signature_image')->where('admin_id', $userId)->get('invoice_settings')->row_array();
+
+        $this->db->trans_begin();
+
+        try {
+            if (!empty($saleIds)) {
+                $this->db->where_in('sale_id', $saleIds)->delete('sale_items');
+            }
+            $this->db->where('admin_id', $userId)->delete('sales');
+            $this->db->where('admin_id', $userId)->delete('stock_purchases');
+            $this->db->where('admin_id', $userId)->delete('product');
+            $this->db->where('admin_id', $userId)->delete('category');
+            $this->db->where('admin_id', $userId)->delete('customers');
+            $this->db->where('admin_id', $userId)->delete('invoice_settings');
+            $this->db->where('admin_id', $userId)->delete('invoice_templates');
+
+            if ($this->db->table_exists('user_subscriptions')) {
+                $this->db->where('user_id', $userId)->delete('user_subscriptions');
+            }
+            if ($this->db->table_exists('subscription_payments')) {
+                $this->db->where('user_id', $userId)->delete('subscription_payments');
+            }
+
+            if (!empty($user['mobile'])) {
+                $this->db->where('mobile', $user['mobile'])->delete('user_login_otps');
+                $this->db->where('mobile', $user['mobile'])->delete('user_registration_otps');
+            }
+
+            $this->db->where('id', $userId)->delete('users');
+
+            if ($this->db->trans_status() === false) {
+                throw new Exception('Failed to delete account data.');
+            }
+
+            $this->db->trans_commit();
+        } catch (Exception $e) {
+            $this->db->trans_rollback();
+            $this->send_response(false, $e->getMessage(), null, 500);
+        }
+
+        // Cleanup uploaded invoice files & signature
+        foreach ($saleIds as $sid) {
+            @unlink(FCPATH . 'uploads/invoices/invoice-' . $sid . '.pdf');
+            @unlink(FCPATH . 'uploads/invoices/invoice-' . $sid . '.jpg');
+        }
+        if (!empty($invSettings['signature_image'])) {
+            @unlink(FCPATH . 'uploads/signatures/' . $invSettings['signature_image']);
+        }
+
+        // Blacklist current token and clear cookie
+        if ($this->db->table_exists('token_blacklist') && !empty($decoded->token)) {
+            @$this->db->insert('token_blacklist', [
+                'token'      => $decoded->token,
+                'expires_at' => date('Y-m-d H:i:s', (int) ($decoded->exp ?? time())),
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+        setcookie('bb_auth_token', '', ['expires' => time() - 3600, 'path' => '/']);
+
+        $this->send_response(true, 'Your account and all associated data have been permanently deleted.', [
+            'deleted_user_id' => $userId,
+        ]);
+    }
+
+    /*-----------------------------------------------------------------------
+    | PUBLIC LEGAL DOCUMENTS (PRIVACY POLICY & TERMS AND CONDITIONS)
+    | GET /api/privacy-policy
+    | GET /api/terms-and-conditions
+    | GET /api/legal-page?type=privacy-policy|terms-and-conditions
+    |-----------------------------------------------------------------------*/
+    private function build_privacy_policy_data(): array
+    {
+        return [
+            'app_name'     => 'billbook24',
+            'title'        => 'Privacy Policy',
+            'subtitle'     => 'How billbook24 collects, uses & protects your business data',
+            'version'      => '1.0',
+            'last_updated' => '11 December 2026',
+            'company_name' => 'Vision Technolabs',
+            'summary'      => 'Your invoices, inventory, and customer records belong strictly to your business. Razorpay handles subscription payments securely without storing your card or UPI PIN on billbook24 servers, and you can permanently delete your account anytime.',
+            'content'      => '
+        <h2>1. Overview & Data Controller</h2>
+        <p>Welcome to billbook24, operated by Vision Technolabs (Naroda, Ahmedabad, Gujarat, India). We respect your privacy and are committed to safeguarding the business, customer, and personal information you entrust to us while using our mobile application and web services.</p>
+
+        <h2>2. Information We Collect</h2>
+        <p>To deliver GST and non-GST invoicing, inventory tracking, customer ledger management, and subscription billing, billbook24 collects only the data necessary to run your account.</p>
+        <ul>
+            <li>Account &amp; Business Details: Name, mobile number, email address, business name, GSTIN, business address, bank details, and authorized signature image.</li>
+            <li>Billing &amp; Inventory Records: Products, categories, barcodes, stock quantities, customer/party contact details, and sales invoices you generate.</li>
+            <li>Device Permissions (On-Demand): Camera access for scanning product barcodes and Photo Library access for uploading business logos, product images, or signatures.</li>
+        </ul>
+
+        <h2>3. How We Use Your Information</h2>
+        <p>Your information is used strictly to operate and improve billbook24 features for your business.</p>
+        <ul>
+            <li>Authenticate your account securely via OTP verification.</li>
+            <li>Create customizable invoices, downloadable PDF bills, tax breakdowns, and product barcodes.</li>
+            <li>Send invoices and payment reminders to your customers via WhatsApp when initiated by you.</li>
+            <li>Manage your 30-day Free Trial and active subscription plans.</li>
+            <li>Provide timely customer and technical support.</li>
+        </ul>
+
+        <h2>4. Payments &amp; Third-Party Services</h2>
+        <p>Subscription upgrades are processed securely through Razorpay in INR. billbook24 never collects, views, or stores your UPI PIN, credit/debit card numbers, or net-banking credentials. We store only order references, payment IDs, plan duration, and payment verification status.</p>
+        <p>We never sell, rent, or trade your customer lists, product pricing, or sales records to any third party.</p>
+
+        <h2>5. Data Storage &amp; Security</h2>
+        <p>All API communications are transmitted over encrypted HTTPS/TLS with JWT authentication and strict per-business data isolation using Asia/Kolkata audit timestamps.</p>
+
+        <h2>6. Your Rights &amp; Permanent Account Deletion</h2>
+        <p>You retain full ownership of your business data. You may update your Business Profile or permanently delete your account at any time directly inside the app via More -&gt; Delete account (typing DELETE removes your profile, invoices, products, customers, and uploaded files).</p>
+
+        <h2>7. Policy Updates</h2>
+        <p>We may update this Privacy Policy from time to time as new billbook24 features are released. Continued use of the app after updates constitutes acceptance of the revised policy.</p>
+
+        <h2>8. Contact Us</h2>
+        <p>If you have any questions or requests regarding your privacy or data, please reach out to Vision Technolabs using the contact details below.</p>
+        ',
+            'contact'      => [
+                'email'   => 'contact@visiontechnolabs.com',
+                'phone'   => '+91 8128966157',
+                'website' => 'https://visiontechnolabs.com',
+            ],
+        ];
+    }
+
+    private function build_terms_conditions_data(): array
+    {
+        return [
+            'app_name'     => 'billbook24',
+            'title'        => 'Terms & Conditions',
+            'subtitle'     => 'Rules, subscription terms & responsibilities for using billbook24',
+            'version'      => '1.0',
+            'last_updated' => '11 December 2026',
+            'company_name' => 'Vision Technolabs',
+            'summary'      => 'Includes a 30-day Free Trial counted from account creation, INR subscription plans via Razorpay, full ownership of your business records, and standard acceptable-use terms governed under Indian law.',
+            'content'      => '
+        <h2>1. Acceptance of Terms</h2>
+        <p>By downloading, registering on, or using the billbook24 application (operated by Vision Technolabs), you agree to comply with these Terms and Conditions. If you do not agree with these terms, please discontinue using the application.</p>
+
+        <h2>2. Application Purpose</h2>
+        <p>billbook24 is a mobile billing, invoicing, inventory, and customer management platform designed to help businesses generate GST/non-GST bills, scan barcodes, track stock, and share invoices cleanly with customers.</p>
+
+        <h2>3. User Accounts &amp; OTP Verification</h2>
+        <p>To access billing features, you must register with a valid mobile number and email address verified via OTP. You are responsible for safeguarding your device, login session, and all billing activities performed under your account.</p>
+
+        <h2>4. Free Trial, Subscriptions &amp; Plan Expiry</h2>
+        <p>Every new registered account receives an automatic 30-day Free Trial calculated from the account creation date. Upon expiration of your Free Trial or paid plan (1 Month, 6 Months, or 12 Months), operational features are restricted until an active plan is purchased via Razorpay.</p>
+        <p>Paid subscription charges are billed in INR, activated immediately upon successful payment verification, and are non-transferable.</p>
+
+        <h2>5. Invoices, Tax &amp; Customer Data</h2>
+        <p>You retain complete ownership of all invoices, product catalogs, stock records, and customer lists entered in billbook24. You are solely responsible for the accuracy of GSTIN, tax rates, discounts, invoice totals, and lawful WhatsApp communication with your customers.</p>
+
+        <h2>6. Acceptable Use</h2>
+        <p>You agree not to misuse billbook24, attempt unauthorized API access, bypass subscription restrictions, reverse engineer the platform, or generate fraudulent or unlawful invoices.</p>
+
+        <h2>7. Account Suspension &amp; Deletion</h2>
+        <p>We reserve the right to suspend accounts that violate these Terms or abuse the platform. You may also permanently delete your account and all associated business records anytime via More -&gt; Delete account.</p>
+
+        <h2>8. Limitation of Liability</h2>
+        <p>billbook24 is provided on an "as-is" and "as-available" basis. To the maximum extent permitted by law, Vision Technolabs is not liable for indirect business losses, tax filing penalties, or third-party payment gateway or WhatsApp service interruptions.</p>
+
+        <h2>9. Governing Law &amp; Changes</h2>
+        <p>These Terms are governed by the laws of India with jurisdiction in Ahmedabad, Gujarat. We may revise these Terms periodically, and continued use of billbook24 indicates acceptance of the updated terms.</p>
+
+        <h2>10. Contact Us</h2>
+        <p>If you have any questions regarding these Terms and Conditions, please contact Vision Technolabs using the details below.</p>
+        ',
+            'contact'      => [
+                'email'   => 'contact@visiontechnolabs.com',
+                'phone'   => '+91 8128966157',
+                'website' => 'https://visiontechnolabs.com',
+            ],
+        ];
+    }
+
+    public function privacy_policy(): void
+    {
+        $this->require_method('GET');
+        $this->send_response(true, 'Privacy Policy fetched successfully.', $this->build_privacy_policy_data());
+    }
+
+    public function terms_and_conditions(): void
+    {
+        $this->require_method('GET');
+        $this->send_response(true, 'Terms & Conditions fetched successfully.', $this->build_terms_conditions_data());
+    }
+
+    public function legal_page(): void
+    {
+        $this->require_method('GET');
+        $type = strtolower(trim((string) $this->input_value('type', $this->input_value('slug'))));
+        if ($type === '') {
+            $this->send_response(false, 'type or slug parameter is required.', null, 400);
+        }
+
+        if (in_array($type, ['privacy', 'privacy-policy', 'privacy_policy'], true)) {
+            $this->send_response(true, 'Privacy Policy fetched successfully.', $this->build_privacy_policy_data());
+        }
+        if (in_array($type, ['terms', 'terms-and-conditions', 'terms_and_conditions', 'terms-conditions', 'tnc'], true)) {
+            $this->send_response(true, 'Terms & Conditions fetched successfully.', $this->build_terms_conditions_data());
+        }
+
+        $this->send_response(false, 'Requested legal document was not found.', null, 404);
     }
 }

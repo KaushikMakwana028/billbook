@@ -140,6 +140,10 @@ $route['api/create-subscription-order'] = 'api/create_subscription_order';
 $route['api/verify-subscription-payment'] = 'api/verify_subscription_payment';
 $route['api/razorpay-checkout'] = 'api/razorpay_checkout';
 $route['api/razorpay-callback'] = 'api/razorpay_callback';
+$route['api/delete-account'] = 'api/delete_account';
+$route['api/privacy-policy'] = 'api/privacy_policy';
+$route['api/terms-and-conditions'] = 'api/terms_and_conditions';
+$route['api/legal-page'] = 'api/legal_page';
 
 $route['404_override'] = '';
 $route['translate_uri_dashes'] = FALSE;
